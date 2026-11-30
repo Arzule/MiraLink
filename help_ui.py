@@ -59,6 +59,31 @@ def help_sections(config: Optional[dict] = None) -> List[Tuple[str, str, str]]:
     dz = f"{float(i['head_deadzone_deg']):g}"
     start_mode = "cabeza" if i.get("pointer_mode") == "hybrid" else "mirada"
     hold_timeout = int(i["hold_timeout_s"])
+    wink = i.get("wink_mode", "off")
+    sleep_on = bool(i.get("sleep_enabled", True))
+    if wink == "right_click":
+        wink_li = "<li><b>Clic derecho:</b> guiña un ojo (ciérralo solo) el mismo tiempo que un clic.</li>"
+        wink_row = f"<tr><td><b>Guiño de {click} ms</b></td><td>Clic derecho</td></tr>"
+    elif wink == "per_eye":
+        wink_li = ("<li><b>Guiños:</b> el ojo izquierdo hace clic izquierdo y el derecho, clic derecho (el mismo "
+                   "tiempo que un clic).</li>")
+        wink_row = f"<tr><td><b>Guiño izquierdo / derecho de {click} ms</b></td><td>Clic izquierdo / derecho</td></tr>"
+    else:
+        wink_li, wink_row = "", ""
+    if sleep_on:
+        sleep_body = f"""
+<ul>
+<li><b>Ojos cerrados {sleep}:</b> el cursor se queda quieto, para leer o ver un video. Junto al cursor se ve
+<b>En reposo</b>.</li>
+<li><b>Ojos cerrados {wake}:</b> el control vuelve.</li>
+</ul>
+<p>Si entras en reposo sin querer, desactívalo en la tarjeta <b>Gestos</b>.</p>
+"""
+        sleep_rows = (f"<tr><td><b>Ojos cerrados {sleep}</b></td><td>Reposo</td></tr>"
+                      f"<tr><td><b>Ojos cerrados {wake}</b></td><td>Salir del reposo</td></tr>")
+    else:
+        sleep_body = "<p>El reposo está <b>desactivado</b> (tarjeta <b>Gestos</b>): cerrar los ojos no detiene el cursor.</p>"
+        sleep_rows = ""
 
     return [
         ("inicio", "Qué es MiraLink", f"""
@@ -87,6 +112,8 @@ def help_sections(config: Optional[dict] = None) -> List[Tuple[str, str, str]]:
 <li>Pulsa <b>Aceptar</b>, o <b>Repetir</b> si el error sale alto.</li>
 </ol>
 <p>Para salir, mantén <b>ESC</b>. Vuelve a calibrar si cambias de lugar, de pantalla o de luz.</p>
+<p><b>Sin calibrar:</b> en la tarjeta <b>Perfil de Calibración</b> elige el perfil estándar. Al iniciar el
+control mira el punto central un segundo. Es menos preciso que tu calibración.</p>
 """),
         ("control", "Iniciar, pausar y recentrar", f"""
 <ul>
@@ -99,12 +126,14 @@ segundo.</li>
         ("modos", "Modo mirada y modo cabeza", f"""
 <p>El control empieza en <b>modo {start_mode}</b>.</p>
 <ul>
-<li><b>Modo mirada:</b> el cursor va a donde miras. Clic con parpadeo.</li>
+<li><b>Modo mirada:</b> el cursor va a donde miras y se queda quieto mientras miras un mismo punto. Clic
+con parpadeo.</li>
 <li><b>Modo cabeza:</b> el cursor salta a donde miras y se queda quieto. Para afinar, gira un poco la
 cabeza (más de {dz}°): el cursor se desliza hacia ese lado. El centro es la posición de tu cabeza al entrar
 en este modo: vuelve a ella para detenerlo.</li>
 <li><b>Cambiar de modo:</b> {mode_n} parpadeos normales en menos de {mode_win}.</li>
 </ul>
+<p>Para botones pequeños usa el <b>modo cabeza</b>.</p>
 """),
         ("clic", "Clic y arrastrar", f"""
 <ul>
@@ -113,15 +142,10 @@ ignoran.</li>
 <li><b>Mantener (modo cabeza):</b> deja el cursor totalmente quieto <b>{_fmt_s(dwell)}</b>. Luego mueve el
 cursor para arrastrar.</li>
 <li><b>Soltar:</b> cierra los ojos al menos <b>{release} ms</b>. Se suelta solo a los {hold_timeout} s.</li>
+{wink_li}
 </ul>
 """),
-        ("reposo", "Reposo", f"""
-<ul>
-<li><b>Ojos cerrados {sleep}:</b> el cursor se queda quieto, para leer o ver un video.</li>
-<li><b>Ojos cerrados {wake}:</b> el control vuelve.</li>
-</ul>
-<p>Mirar mucho rato hacia abajo (al teclado) también puede activar el reposo.</p>
-"""),
+        ("reposo", "Reposo", sleep_body),
         ("botones", "Botones flotantes", """
 <p>En el escritorio aparecen botones grandes a la derecha:</p>
 <ul>
@@ -137,6 +161,8 @@ cursor para arrastrar.</li>
 <li><b>Tiempo de fijación:</b> tiempo quieto para mantener el clic.</li>
 <li><b>Parpadeo para clic:</b> súbelo si hay clics sin querer.</li>
 <li><b>Parpadeo para soltar:</b> tiempo para soltar un clic mantenido.</li>
+<li><b>Gestos:</b> clic con guiño y reposo (activado o no).</li>
+<li><b>Perfil de calibración:</b> tu calibración o el perfil estándar.</li>
 <li><b>Tema</b> y <b>tamaño de letra</b>.</li>
 </ul>
 <p>Los cambios se aplican al momento. Pulsa <b>Guardar Configuración</b> para conservarlos.</p>
@@ -148,6 +174,7 @@ cursor para arrastrar.</li>
 <li><b>head_speed_px_s_per_deg:</b> velocidad del cursor con la cabeza.</li>
 <li><b>head_deadzone_deg:</b> giro de cabeza que se ignora.</li>
 <li><b>sleep_close_ms</b> y <b>wake_close_ms:</b> tiempos del reposo.</li>
+<li><b>fixation_radius_px:</b> radio en el que el cursor se queda quieto al mirar un punto (0 = nunca).</li>
 </ul>
 """),
         ("atajos", "Atajos y gestos", f"""
@@ -158,8 +185,8 @@ cursor para arrastrar.</li>
 <tr><td><b>Cursor quieto {_fmt_s(dwell)}</b></td><td>Mantener (modo cabeza)</td></tr>
 <tr><td><b>Parpadeo de {release} ms</b></td><td>Soltar</td></tr>
 <tr><td><b>{mode_n} parpadeos normales en {mode_win}</b></td><td>Cambiar de modo</td></tr>
-<tr><td><b>Ojos cerrados {sleep}</b></td><td>Reposo</td></tr>
-<tr><td><b>Ojos cerrados {wake}</b></td><td>Salir del reposo</td></tr>
+{wink_row}
+{sleep_rows}
 <tr><td><b>Enter / mantener ESC</b></td><td>Empezar / salir de la calibración</td></tr>
 </table>
 """),
@@ -168,6 +195,7 @@ cursor para arrastrar.</li>
 <li><b>Cursor corrido:</b> Recentrar ({recenter}). Si sigue, calibra otra vez.</li>
 <li><b>Cursor tembloroso:</b> acércate, mejora la luz o usa el modo cabeza.</li>
 <li><b>Clics sin querer:</b> sube el parpadeo para clic.</li>
+<li><b>Entras en reposo sin querer:</b> desactiva el reposo en la tarjeta Gestos.</li>
 <li><b>El cursor no se mueve:</b> puede estar en pausa ({pause}) o en reposo (ojos cerrados {wake}).</li>
 <li><b>La cámara no abre:</b> cierra otras apps que la usen.</li>
 <li><b>No veo los botones:</b> solo salen en el escritorio; usa Ir al escritorio.</li>

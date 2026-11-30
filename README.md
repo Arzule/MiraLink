@@ -29,10 +29,13 @@ Está pensada para personas con **discapacidad motriz** que no pueden usar el mo
 
 - **Cursor con la mirada:** el cursor del sistema va adonde miras, después de una calibración de 9 puntos.
 - **Clic con parpadeo:** un parpadeo voluntario, algo más largo que uno natural, hace clic. Los parpadeos naturales se ignoran.
+- **Clic derecho con un guiño:** cerrar un solo ojo hace clic derecho. También se puede configurar un clic por cada ojo.
+- **Guía rápida:** al abrir la app aparece una pantalla con todos los gestos. Se puede desactivar.
+- **Perfil estándar:** permite empezar sin calibrar. Al iniciar el control solo hay que mirar un punto central.
 - **Dos modos de puntero:**
   - **Modo mirada:** el cursor sigue a los ojos.
   - **Modo cabeza (híbrido):** la mirada lleva el cursor cerca del objetivo y la cabeza lo afina, como un joystick. Sirve para objetivos pequeños. En este modo, mantener el cursor quieto un momento mantiene el clic pulsado, para arrastrar.
-- **Reposo:** cierra los ojos 2 segundos y el control se detiene (por ejemplo, para leer o descansar). Ciérralos 1 segundo para reactivarlo.
+- **Reposo:** cierra los ojos 3 segundos y el control se detiene (por ejemplo, para leer o descansar). Ciérralos 1 segundo para reactivarlo. Se puede desactivar.
 - **Botones flotantes:** sobre el escritorio aparece una barra grande con:
   - Lupa al 200 %, que se desplaza mirando los bordes.
   - Teclado en pantalla de Windows.
@@ -80,8 +83,8 @@ python -m venv venv
 
 ## Primeros pasos
 
-1. **Abre MiraLink.** Se muestra la ventana de configuración.
-2. **Pulsa "Calibrar Rastreador Ocular".**
+1. **Abre MiraLink.** Se muestran la ventana de configuración y la **guía rápida** con los gestos.
+2. **Pulsa "Calibrar Rastreador Ocular".** Si prefieres empezar sin calibrar, elige "Perfil estándar" en la tarjeta **Perfil de Calibración** y salta al paso 3. Es menos preciso.
    - En la vista previa, comprueba que tu cara se ve bien. Si sale "Acércate", acércate a la cámara.
    - Pulsa **Iniciar** y luego **Enter**.
    - Mira cada punto hasta que se cierre su círculo. Son 9 puntos y después 5 de comprobación.
@@ -99,7 +102,8 @@ Hay que volver a calibrar si cambias de pantalla, de resolución o de cámara, o
 
 | Acción | Cómo |
 |---|---|
-| Clic | Parpadeo voluntario de unos 0,25-2 s. |
+| Clic | Parpadeo voluntario de unos 0,4-2 s. |
+| Clic derecho | Guiño (un solo ojo) de unos 0,4-2 s. |
 | Mantener pulsado (solo modo cabeza) | Deja el cursor completamente quieto 1,2 s. |
 | Soltar | Parpadea mientras está pulsado. |
 
@@ -115,10 +119,10 @@ Si el clic se queda pulsado demasiado tiempo, se suelta solo a los 30 s.
 
 ### Reposo
 
-- Cierra los ojos **2 s**: MiraLink deja de mover el cursor y de hacer clic.
+- Cierra los ojos **3 s**: MiraLink deja de mover el cursor y de hacer clic. Junto al cursor se ve "En reposo".
 - Ciérralos **1 s** para volver.
 
-Cuidado: mirar el teclado durante 2 s también puede activar el reposo.
+Mirar el teclado mucho rato también puede activar el reposo. Si te pasa, desactívalo en la tarjeta **Gestos**.
 
 ### Botones flotantes y lupa
 
@@ -133,8 +137,9 @@ Cuidado: mirar el teclado durante 2 s también puede activar el reposo.
 | **Ctrl+Alt+P** | Pausa o reanuda el control (atajo de emergencia). |
 | **Ctrl+Alt+R** | Recentrar: corrige el desvío mirando un punto central. |
 | Parpadeo largo | Clic. |
+| Guiño | Clic derecho (o un clic por cada ojo). |
 | 3 parpadeos rápidos | Cambia entre modo mirada y modo cabeza. |
-| Ojos cerrados 2 s / 1 s | Entrar en reposo / salir del reposo. |
+| Ojos cerrados 3 s / 1 s | Entrar en reposo / salir del reposo. |
 | ESC mantenido (calibración) | Salir de la calibración. |
 
 ## Configuración
@@ -143,6 +148,8 @@ Los ajustes principales están en la ventana:
 
 - Tiempos de parpadeo y de mantener pulsado.
 - Suavizado del cursor.
+- Gestos: clic con guiño y reposo.
+- Perfil de calibración: el tuyo o el estándar.
 - Cámara.
 - Tema y tamaño de letra.
 
@@ -153,7 +160,10 @@ Todo se guarda en `config.json`, junto al ejecutable o en la raíz del proyecto.
 | `interaction.pointer_mode` | `"absolute"` | Modo con el que arranca: `"absolute"` (mirada) o `"hybrid"` (cabeza). |
 | `interaction.head_speed_px_s_per_deg` | `22.5` | Velocidad del joystick de la cabeza. |
 | `interaction.head_deadzone_deg` | `5.0` | Giro de cabeza que se ignora. |
-| `interaction.sleep_close_ms` / `wake_close_ms` | `2000` / `1000` | Tiempo con los ojos cerrados para el reposo. |
+| `interaction.sleep_close_ms` / `wake_close_ms` | `3000` / `1000` | Tiempo con los ojos cerrados para el reposo. |
+| `interaction.wink_mode` | `"right_click"` | Guiños: `"right_click"`, `"per_eye"` (izquierdo/derecho) u `"off"`. |
+| `interaction.fixation_radius_px` | `60` | Radio en el que el cursor se queda quieto al mirar un punto (0 = desactivado). |
+| `tracking.profile` | `"auto"` | `"auto"`, `"personal"` (tu calibración) o `"standard"` (sin calibrar). |
 | `interaction.snap_radius_px` | `60` | Radio de atracción de los botones (0 = desactivado). |
 | `overlay.position` / `button_size` | `"right"` / `180` | Lado y tamaño de la barra de botones. |
 | `tracking.eye` | `"auto"` | Ojo a seguir: `auto`, `both`, `right` o `left`. Útil si solo un ojo funciona bien. |
@@ -173,7 +183,8 @@ Webcam (OpenCV)
   → Rasgos: posición del iris dentro del ojo (+ red neuronal opcional)
   → Detector de parpadeos (EAR: apertura del ojo, corregida según la altura de la mirada)
   → Mapeo mirada → pantalla (regresión polinómica ajustada en la calibración)
-  → Filtros: mediana + One Euro + zona muerta (reducen el temblor sin mucho retraso)
+  → Detector de guiños (cada ojo con su propia línea base)
+  → Filtros: mediana + One Euro + estabilizador de fijación + zona muerta (reducen el temblor sin mucho retraso)
   → Máquina de estados: clic, mantener, modos, reposo
   → Cursor del sistema (PyAutoGUI)
 ```
@@ -196,6 +207,7 @@ Webcam (OpenCV)
 | `main.py` | Punto de entrada y modos de arranque. |
 | `config_ui.py` | Ventana de configuración (PySide6). |
 | `help_ui.py` | Ventana de Ayuda. |
+| `welcome_ui.py` | Guía rápida de bienvenida. |
 | `eye_tracker.py` | Cámara, MediaPipe, rasgos del iris, parpadeos e hilo de seguimiento. |
 | `neural_gaze.py` | Red neuronal de mirada opcional (ONNX). |
 | `calibration.py` / `calibration_ui.py` | Calibración y mapeo mirada-pantalla / sus pantallas. |
@@ -208,7 +220,8 @@ Webcam (OpenCV)
 | `cursor_feedback.py` | Indicador visual junto al cursor. |
 | `config_manager.py` / `theme_manager.py` | `config.json` con validación / temas `.qss`. |
 | `styles/` | Temas: oscuro y dos de alto contraste. |
-| `scripts/` | Descarga de modelos y análisis de sesiones grabadas. |
+| `profiles/` | Perfil de calibración estándar (para usar la app sin calibrar). |
+| `scripts/` | Descarga de modelos, análisis de sesiones grabadas y generación del perfil estándar. |
 | `tests/` | Pruebas unitarias y de flujo (unittest). |
 
 ## Para desarrolladores
@@ -245,10 +258,13 @@ Si algo falla, el registro está en `logs\miralink_debug.log`, junto al ejecutab
 - **Clics no deseados:** los parpadeos largos involuntarios o mirar hacia abajo pueden provocar clics o activar el reposo.
 - **Solo Windows** y solo la pantalla principal para la lupa.
 - **Cámara ocupada:** si otra aplicación usa la cámara (Cámara de Windows, Teams, Zoom…), MiraLink no podrá abrirla.
-- **Prueba con usuarios:** una encuesta con 3 personas dio una precisión de 3/5, ningún cansancio y varias mejoras pendientes. Entre ellas:
-  - Una pantalla inicial que explique los gestos.
-  - Menos clics accidentales.
+- **Prueba con usuarios:** una encuesta con 3 personas dio una precisión de 3/5 y ningún cansancio. Sus pedidos ya están implementados y aún sin probar con ellas:
+  - Guía rápida de gestos.
+  - Más precisión en el modo mirada.
+  - Menos clics y reposos accidentales.
   - Clic derecho con un guiño.
+  - Perfil estándar.
+- **Perfil estándar:** se generó con sesiones de una sola persona. Con otras personas puede ser menos preciso; lo recomendable es calibrar.
 
 ## Privacidad
 

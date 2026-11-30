@@ -765,6 +765,9 @@ class _NullMouse:
     def up(self):
         pass
 
+    def right_click(self):
+        pass
+
     def click(self):
         pass
 

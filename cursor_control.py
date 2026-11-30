@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
 from config_manager import DEFAULT_CONFIG
-from gaze_filters import MedianFilter, OneEuroFilter, apply_deadzone, smoothing_to_min_cutoff, snap_center, snap_strength
+from gaze_filters import FixationStabilizer, MedianFilter, OneEuroFilter, apply_deadzone, smoothing_to_min_cutoff, snap_center, snap_strength
 
 STATE_IDLE = "IDLE"
 STATE_DWELL = "DWELL"
@@ -61,6 +61,10 @@ POST_ACTION_IGNORE_S = 0.3  # tras un clic o soltar se ignoran parpadeos
 REFERENCE_FPS = 30.0
 MAX_SMOOTHING_DT_S = 0.25  # un intervalo mayor se trata como este máximo (cámara con tirones)
 POINTER_MODES = ("absolute", "hybrid")
+# Guiños (un ojo cerrado, el otro abierto): "off"; "right_click" = guiño de cualquier ojo -> clic derecho (el
+# parpadeo de los dos ojos sigue siendo el clic izquierdo); "per_eye" = ojo izquierdo -> clic izquierdo y ojo
+# derecho -> clic derecho (ojos del sujeto). Duración como un clic: blink_click_ms..blink_max_ms.
+WINK_MODES = ("off", "right_click", "per_eye")
 YAW_INDEX, PITCH_INDEX = 7, 8  # eye_tracker.FEATURE_NAMES: giro e inclinación de la cabeza (radianes)
 HEAD_MIN_CUTOFF_HZ = 1.0  # One Euro de la cabeza (en grados): ruido de 0.05-0.09° por cuadro
 HEAD_BETA = 0.3  # 1/(°/s): al girar de verdad el corte sube y el cursor responde sin retraso
@@ -85,6 +89,9 @@ class MouseBackend:
         raise NotImplementedError
 
     def click(self) -> None:
+        raise NotImplementedError
+
+    def right_click(self) -> None:
         raise NotImplementedError
 
 
@@ -115,6 +122,9 @@ class PyAutoGUIMouse(MouseBackend):
 
     def click(self):
         self._pg.click(_pause=False)
+
+    def right_click(self):
+        self._pg.click(button="right", _pause=False)
 
     def safe_release(self):
         """Suelta el botón si quedó presionado (idempotente, no lanza)."""
@@ -149,6 +159,9 @@ class DryRunMouse(MouseBackend):
 
     def click(self):
         self._record("click")
+
+    def right_click(self):
+        self._record("right_click")
 
 
 # ------------------------------------------------------------------- hotkey global
@@ -358,6 +371,7 @@ class CursorController:
         self.display: Optional[Tuple[float, float]] = None  # posición mostrada tras la zona muerta
         self._euro = OneEuroFilter()
         self._median = MedianFilter(1)
+        self._fixation = FixationStabilizer()  # modo mirada: fija el cursor durante una fijación
         self._anchor: Optional[Tuple[float, float]] = None
         self._dwell_start = 0.0
         self._hold_start = 0.0
@@ -463,6 +477,7 @@ class CursorController:
             self._prev_closed = False
             self._freeze_until = -1e18
             self._reset_hybrid()  # al reanudar el cursor vuelve a la mirada
+            self._fixation.reset()
             self._emit("resumed")
 
     def toggle_pause(self) -> bool:
@@ -529,6 +544,10 @@ class CursorController:
         if event is not None and face:
             self._handle_blink(event, ts)
 
+        wink = getattr(frame, "wink_event", None)
+        if wink is not None and face:
+            self._handle_wink(wink, ts)
+
         # 2) movimiento
         if not face:
             self._median.reset()  # sin rostro: la próxima mediana no mezcla con muestras viejas
@@ -575,6 +594,8 @@ class CursorController:
         if self.pointer_mode == "hybrid":
             target = self._hybrid((gx, gy), features, dt, ts)
         else:
+            self._fixation.radius_px = float(self._cfg("fixation_radius_px"))
+            target = self._fixation(self.pos, ts)
             self._cursor = None  # al volver al híbrido empieza siguiendo a la mirada
             self._following = True
             self._head_ref = None  # ... y toma como centro la pose de ese momento
@@ -664,13 +685,42 @@ class CursorController:
         self._snapped = (base[0] + k * (center[0] - base[0]), base[1] + k * (center[1] - base[1]))
         return self._snapped
 
+    @property
+    def wink_mode(self) -> str:
+        mode = self._cfg("wink_mode")
+        return mode if mode in WINK_MODES else "off"
+
+    def _handle_wink(self, event, ts: float):
+        """Guiño voluntario (ver WINK_MODES): clic derecho, o clic del lado del ojo con "per_eye"."""
+        mode = self.wink_mode
+        if mode == "off" or self.sleeping or ts < self._ignore_until or self.state == STATE_HOLD:
+            return
+        duration = float(event.duration_ms)
+        if not float(self._cfg("blink_click_ms")) <= duration <= float(self._cfg("blink_max_ms")):
+            return
+        self._mode_blinks.clear()
+        if mode == "per_eye" and getattr(event, "eye", "") == "left":
+            self.mouse.click()
+            name = "click"
+        else:
+            right = getattr(self.mouse, "right_click", None)
+            if right is None:
+                return
+            right()
+            name = "right_click"
+        self._ignore_until = ts + POST_ACTION_IGNORE_S
+        self._anchor = None
+        self._emit(name)
+
     def _handle_blink(self, event, ts: float):
+        if getattr(event, "single_eye", None) and self.wink_mode != "off":
+            return  # era un guiño (un solo ojo): lo atiende _handle_wink
         duration = float(event.duration_ms)
         if self.sleeping:
             if duration >= float(self._cfg("wake_close_ms")):
                 self._wake(ts)
             return
-        if duration >= float(self._cfg("sleep_close_ms")):
+        if self._cfg("sleep_enabled") and duration >= float(self._cfg("sleep_close_ms")):
             self._sleep(ts)
             return
         if ts < self._ignore_until:
@@ -721,6 +771,7 @@ class CursorController:
         self._freeze_until = ts + float(self._cfg("freeze_after_blink_ms")) / 1000.0
         self._ignore_until = ts + POST_ACTION_IGNORE_S
         self._reset_hybrid()  # vuelve con el cursor donde se mira
+        self._fixation.reset()
         self._emit("wake")
 
     def _update_dwell(self, ts: float, dt: float, frozen: bool):

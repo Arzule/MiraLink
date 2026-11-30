@@ -168,3 +168,42 @@ def apply_deadzone(shown: Optional[Tuple[float, float]], target: Tuple[float, fl
     if math.hypot(target[0] - shown[0], target[1] - shown[1]) < radius:
         return shown
     return float(target[0]), float(target[1])
+
+
+class FixationStabilizer:
+    """Estabilizador de fijación (modo mirada): mientras la mirada filtrada se queda dentro de `radius_px`
+    del centro de la fijación durante al menos `min_ms`, el cursor se fija en ese centro (media de las
+    posiciones de la fijación, con a lo sumo `max_samples` para que siga una deriva lenta); al salir del
+    radio vuelve a la mirada y empieza una fijación nueva. Así el temblor (~30-40 px) no mueve el cursor
+    sobre un botón y el clic por parpadeo cae en el centro de lo que se mira. `radius_px` <= 0 lo desactiva.
+    Usa solo los timestamps recibidos (segundos)."""
+
+    def __init__(self, radius_px: float = 0.0, min_ms: float = 120.0, max_samples: int = 45):
+        self.radius_px = float(radius_px)
+        self.min_ms = float(min_ms)
+        self.max_samples = max(1, int(max_samples))
+        self.reset()
+
+    def reset(self):
+        self._center: Optional[np.ndarray] = None
+        self._n = 0
+        self._start = 0.0
+        self._locked = False
+
+    @property
+    def locked(self) -> bool:
+        return self._center is not None and self._locked
+
+    def __call__(self, pos: Tuple[float, float], ts: float) -> Tuple[float, float]:
+        p = np.asarray(pos, dtype=float)
+        if self.radius_px <= 0.0:
+            self.reset()
+            return float(p[0]), float(p[1])
+        if self._center is None or float(np.hypot(*(p - self._center))) > self.radius_px:
+            self._center, self._n, self._start, self._locked = p.copy(), 1, float(ts), False
+            return float(p[0]), float(p[1])
+        self._n = min(self._n + 1, self.max_samples)
+        self._center = self._center + (p - self._center) / self._n
+        self._locked = (float(ts) - self._start) * 1000.0 >= self.min_ms
+        out = self._center if self._locked else p
+        return float(out[0]), float(out[1])

@@ -218,6 +218,9 @@ class ZoomedMouse:
     def up(self) -> None:
         self.inner.up()
 
+    def right_click(self) -> None:
+        self.inner.right_click()
+
     def click(self) -> None:
         self.inner.click()
 

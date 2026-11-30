@@ -62,16 +62,6 @@ def check_environment():
         all_ok = False
         print(f"FALLO numpy: {e}")
 
-    # pyttsx3
-    try:
-        import pyttsx3
-
-        version = getattr(pyttsx3, "__version__", "desconocida")
-        print(f"OK pyttsx3 {version}")
-    except Exception as e:
-        all_ok = False
-        print(f"FALLO pyttsx3: {e}")
-
     # win32gui
     try:
         import win32gui
@@ -299,6 +289,17 @@ def run_self_test(out_path=None, show_window=True):
         return ", ".join(f"{i}: {name}" for i, name in found) or "ninguna conectada (no se abre ninguna)"
 
     check("lista de cámaras", cameras)
+
+    def standard_profile():
+        import numpy as np
+
+        from calibration import load_standard_profile
+
+        mapper = load_standard_profile({"x": 0, "y": 0, "width": 1920, "height": 1080})
+        x, y = mapper.predict_one(np.zeros(10))
+        return f"perfil estándar cargado ({mapper.feature_set}, prueba {x:.0f}, {y:.0f})"
+
+    check("perfil estándar", standard_profile)
     lines.append("RESULTADO: " + ("OK" if ok else "FALLO"))
     out_path = out_path or os.path.join(data_dir(), "miralink_selftest.txt")
     with open(out_path, "w", encoding="utf-8") as f:
@@ -357,6 +358,7 @@ def main(argv=None):
         print(f"Registro de depuración: {log_path}")
         win = ConfigWindow(dry_run=dry_run)
         win.show()
+        win.show_welcome_if_needed()  # guía rápida de gestos (se puede desactivar desde ella)
         return app.exec()
     if dry_run:
         print("--dry-run solo se usa junto con --config: python main.py --config --dry-run")

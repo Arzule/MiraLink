@@ -25,10 +25,31 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config_manager import camera_exposure, camera_size, load_config, save_config, save_selected_eye
+from config_manager import (
+    BLINK_MS_RANGE,
+    camera_exposure,
+    camera_size,
+    load_config,
+    save_config,
+    save_selected_eye,
+    save_setting,
+)
 from theme_manager import list_themes, load_theme
 
 logger = logging.getLogger(__name__)
+
+# (valor de config.json, texto del selector)
+WINK_CHOICES = (
+    ("right_click", "Guiño de cualquier ojo: clic derecho"),
+    ("per_eye", "Ojo izquierdo: clic izquierdo · ojo derecho: clic derecho"),
+    ("off", "Desactivado"),
+)
+SLEEP_CHOICES = ((True, "Activado"), (False, "Desactivado"))
+PROFILE_CHOICES = (
+    ("auto", "Automático: mi calibración o, si no hay, el perfil estándar"),
+    ("personal", "Mi calibración"),
+    ("standard", "Perfil estándar (sin calibrar)"),
+)
 
 
 class NoWheelSlider(QSlider):
@@ -115,6 +136,43 @@ class ConfigWindow(QMainWindow):
         self.btn_save.clicked.connect(self._on_save_clicked)
         self.help_dialog = None  # referencia fuerte a la ventana de ayuda abierta
         self.btn_help.clicked.connect(self.open_help)
+        self.welcome_dialog = None  # referencia fuerte a la guía rápida abierta
+        self.btn_welcome.clicked.connect(self.open_welcome)
+        self.wink_combo.currentIndexChanged.connect(self._on_wink_changed)
+        self.sleep_combo.currentIndexChanged.connect(self._on_sleep_changed)
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
+
+    def open_welcome(self):
+        """Abre (o reemplaza) la guía rápida de gestos con los valores de la configuración actual."""
+        from welcome_ui import WelcomeDialog
+
+        if self.welcome_dialog is not None:
+            self.welcome_dialog.close()
+            self.welcome_dialog.deleteLater()
+        dialog = WelcomeDialog(self._config, parent=self)
+        dialog.show_on_start_changed.connect(self._on_show_welcome_changed)
+        dialog.help_requested.connect(self.open_help)
+        self.welcome_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog
+
+    def show_welcome_if_needed(self):
+        """Al iniciar la aplicación: la guía rápida, salvo que el usuario la haya desactivado."""
+        if self._config.get("ui", {}).get("show_welcome", True):
+            return self.open_welcome()
+        return None
+
+    def _on_show_welcome_changed(self, show: bool):
+        """Guarda solo ui.show_welcome (no guarda de paso otros cambios sin guardar de la ventana)."""
+        self._config.setdefault("ui", {})["show_welcome"] = bool(show)
+        try:
+            save_setting("ui", "show_welcome", bool(show), self.config_path)
+        except (OSError, ValueError) as e:
+            logger.exception("No se pudo guardar ui.show_welcome")
+            self.save_label.setText(f"No se pudo guardar la preferencia de la guía: {e}")
+            self._save_label_timer.start(4000)
 
     def open_help(self):
         """Abre (o trae al frente) la guía de uso, con los valores de la configuración actual."""
@@ -174,6 +232,14 @@ class ConfigWindow(QMainWindow):
         self.btn_help.setAccessibleName("Botón ayuda: guía completa de uso")
         self.btn_help.setToolTip("Guía completa de cómo usar MiraLink")
         self.btn_help.setMinimumHeight(48)
+
+        self.btn_welcome = QPushButton("Guía rápida", header_frame)
+        self.btn_welcome.setObjectName("btn_welcome")
+        self.btn_welcome.setProperty("variant", "secondary")
+        self.btn_welcome.setAccessibleName("Botón guía rápida: los gestos en una pantalla")
+        self.btn_welcome.setToolTip("Los gestos de MiraLink en una sola pantalla")
+        self.btn_welcome.setMinimumHeight(48)
+        header_layout.addWidget(self.btn_welcome, 0, Qt.AlignVCenter)
         header_layout.addWidget(self.btn_help, 0, Qt.AlignVCenter)
 
         self.scroll_layout.addWidget(header_frame)
@@ -205,18 +271,22 @@ class ConfigWindow(QMainWindow):
             "Duración Mínima de Parpadeo para Clic",
             "El intervalo mínimo con los ojos cerrados necesario para registrar un clic deliberado en vez de un parpadeo natural involuntario.",
         )
-        self.blink_click_slider = self._create_slider(150, 500, 10, self.card_blink_click)
-        self.blink_click_spin = self._create_spinbox(150, 500, 10, suffix=" ms", parent=self.card_blink_click)
-        self._add_slider_spin(self.card_blink_click, self.blink_click_slider, self.blink_click_spin, "150 ms", "500 ms")
+        self.blink_click_slider = self._create_slider(*BLINK_MS_RANGE, 10, self.card_blink_click)
+        self.blink_click_spin = self._create_spinbox(*BLINK_MS_RANGE, 10, suffix=" ms", parent=self.card_blink_click)
+        self._add_slider_spin(
+            self.card_blink_click, self.blink_click_slider, self.blink_click_spin, f"{BLINK_MS_RANGE[0]} ms", f"{BLINK_MS_RANGE[1]} ms"
+        )
         grid.addWidget(self.card_blink_click, 1, 0)
 
         self.card_blink_release = self._create_card(
             "Duración Mínima de Parpadeo para Soltar",
             "Mantén los ojos cerrados durante este tiempo para desbloquear/soltar una acción de arrastre activa o un anclaje de ventana fijo.",
         )
-        self.blink_release_slider = self._create_slider(150, 500, 10, self.card_blink_release)
-        self.blink_release_spin = self._create_spinbox(150, 500, 10, suffix=" ms", parent=self.card_blink_release)
-        self._add_slider_spin(self.card_blink_release, self.blink_release_slider, self.blink_release_spin, "150 ms", "500 ms")
+        self.blink_release_slider = self._create_slider(*BLINK_MS_RANGE, 10, self.card_blink_release)
+        self.blink_release_spin = self._create_spinbox(*BLINK_MS_RANGE, 10, suffix=" ms", parent=self.card_blink_release)
+        self._add_slider_spin(
+            self.card_blink_release, self.blink_release_slider, self.blink_release_spin, f"{BLINK_MS_RANGE[0]} ms", f"{BLINK_MS_RANGE[1]} ms"
+        )
         grid.addWidget(self.card_blink_release, 1, 1)
 
         # Apariencia: solo selector de tema (reutiliza el layout de la tarjeta)
@@ -240,8 +310,49 @@ class ConfigWindow(QMainWindow):
         self.card_appearance.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         grid.addWidget(self.card_appearance, 2, 0, Qt.AlignTop)
 
+        # Gestos: guiños y reposo (mejoras (c) y (d) de la encuesta de uso)
+        self.card_gestures = self._create_card(
+            "Gestos",
+            "Clic con un guiño (cerrar un solo ojo) y reposo al cerrar los ojos un rato.",
+        )
+        self.wink_combo = self._add_combo_row(self.card_gestures, "Guiño", "Selector de clic con guiño", WINK_CHOICES)
+        self.sleep_combo = self._add_combo_row(
+            self.card_gestures, "Reposo", "Selector de reposo al cerrar los ojos", SLEEP_CHOICES
+        )
+        self.card_gestures.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        grid.addWidget(self.card_gestures, 2, 1, Qt.AlignTop)
+
+        # Calibración: perfil personal o estándar (mejora (e))
+        self.card_profile = self._create_card(
+            "Perfil de Calibración",
+            "El perfil estándar permite empezar sin calibrar: al iniciar el control se recentra con un punto. "
+            "Tu propia calibración es más precisa.",
+        )
+        self.profile_combo = self._add_combo_row(
+            self.card_profile, "Perfil", "Selector de perfil de calibración", PROFILE_CHOICES
+        )
+        self.card_profile.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        grid.addWidget(self.card_profile, 3, 0, 1, 2, Qt.AlignTop)
+
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
+
+    def _add_combo_row(self, card, label_text, accessible_name, choices):
+        """Fila "etiqueta + selector" (48 px, sin rueda) dentro de una tarjeta."""
+        row = QHBoxLayout()
+        label = QLabel(label_text, card)
+        label.setObjectName("description")
+        label.setAccessibleName(f"Etiqueta {label_text.lower()}")
+        row.addWidget(label)
+        combo = NoWheelComboBox(card)
+        combo.setAccessibleName(accessible_name)
+        combo.setMinimumHeight(48)
+        combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        for value, text in choices:
+            combo.addItem(text, value)
+        row.addWidget(combo, 1)
+        card.layout().addLayout(row)
+        return combo
 
     def _build_footer(self):
         footer = QFrame(self.content)
@@ -410,8 +521,18 @@ class ConfigWindow(QMainWindow):
 
         self.smooth_slider.setValue(int(inter.get("smoothing_percent", 40)))
         self.dwell_slider.setValue(int(inter.get("dwell_hold_ms", 1200)))
-        self.blink_click_slider.setValue(int(inter.get("blink_click_ms", 250)))
-        self.blink_release_slider.setValue(int(inter.get("blink_release_ms", 300)))
+        self.blink_click_slider.setValue(int(inter.get("blink_click_ms", 400)))
+        self.blink_release_slider.setValue(int(inter.get("blink_release_ms", 400)))
+        tracking = self._config.get("tracking", {})
+        for combo, value in (
+            (self.wink_combo, inter.get("wink_mode", "right_click")),
+            (self.sleep_combo, bool(inter.get("sleep_enabled", True))),
+            (self.profile_combo, tracking.get("profile", "auto")),
+        ):
+            idx = combo.findData(value)
+            combo.blockSignals(True)
+            combo.setCurrentIndex(idx if idx >= 0 else 0)
+            combo.blockSignals(False)
         # Las señales aún no están conectadas: sincronizar las cajas numéricas con los sliders
         self.smooth_spin.setValue(self.smooth_slider.value())
         self.dwell_spin.setValue(self.dwell_slider.value())
@@ -514,6 +635,7 @@ class ConfigWindow(QMainWindow):
             camera_size_getter=lambda: camera_size(self._config),
             camera_exposure_getter=lambda: camera_exposure(self._config),
             overlay_config_getter=lambda: self._config.get("overlay", {}),
+            profile_getter=lambda: self._config.get("tracking", {}).get("profile", "auto"),
         )
 
     def _on_control_clicked(self):
@@ -662,6 +784,19 @@ class ConfigWindow(QMainWindow):
         self.blink_release_slider.setValue(v)
         self.blink_release_slider.blockSignals(False)
         self._config.setdefault("interaction", {})["blink_release_ms"] = int(v)
+        self._emit_config_changed()
+
+    def _on_wink_changed(self, _idx):
+        self._config.setdefault("interaction", {})["wink_mode"] = self.wink_combo.currentData()
+        self._emit_config_changed()
+
+    def _on_sleep_changed(self, _idx):
+        self._config.setdefault("interaction", {})["sleep_enabled"] = bool(self.sleep_combo.currentData())
+        self._emit_config_changed()
+
+    def _on_profile_changed(self, _idx):
+        """El perfil se usa al iniciar el control (si está en marcha, al iniciarlo de nuevo)."""
+        self._config.setdefault("tracking", {})["profile"] = self.profile_combo.currentData()
         self._emit_config_changed()
 
     def _on_theme_changed(self, _idx):

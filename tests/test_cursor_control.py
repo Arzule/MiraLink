@@ -84,6 +84,9 @@ class Base(unittest.TestCase):
         self.cfg["smoothing_percent"] = 0
         self.cfg["feature_median_window"] = 1
         self.cfg["deadzone_px"] = 0
+        self.cfg["fixation_radius_px"] = 0  # el estabilizador de fijación se prueba aparte (TestFixation)
+        # umbrales de la versión 1 con los que se escribieron estas pruebas (los nuevos, en TestNewDefaults)
+        self.cfg.update(blink_click_ms=250, blink_release_ms=300, sleep_close_ms=2000)
         if self.DWELL_MODE:
             self.cfg.update(DWELL_MODE)
         self.events = []

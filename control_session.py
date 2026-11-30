@@ -31,6 +31,7 @@ from calibration import (
     RecenterSession,
     default_calibration_path,
     load_calibration,
+    load_standard_profile,
     save_offset,
     screen_geometry_from_qt,
 )
@@ -46,12 +47,16 @@ from cursor_control import (
 
 logger = logging.getLogger(__name__)
 
-MSG_NEEDS_CALIBRATION = "Primero calibra el rastreador"
+MSG_NEEDS_CALIBRATION = "Primero calibra el rastreador (o elige el perfil estándar en la tarjeta Calibración)"
+MSG_STANDARD_PROFILE = (
+    "Perfil estándar (sin calibrar): mira el punto central para recentrar. Calibra para más precisión."
+)
 # mensajes de la etiqueta de estado para los cambios de modo y el reposo (eventos del controlador)
 STATUS_MESSAGES = {
     "mode_hybrid": "Modo cabeza: la mirada salta y la cabeza afina (3 parpadeos cortos: volver a mirada).",
     "mode_absolute": "Modo mirada: el cursor sigue la mirada (3 parpadeos cortos: modo cabeza).",
-    "sleep": "Control en reposo: el cursor no se mueve. Cierra los ojos 1 s para volver.",
+    "sleep": "Control en reposo: el cursor no se mueve. Cierra los ojos 1 s para volver "
+    "(si no quieres el reposo, desactívalo en la tarjeta Gestos).",
     "wake": "Control activo de nuevo.",
 }
 OVERLAY_CHECK_TICKS = 5  # el temporizador va a 100 ms: la ventana activa se revisa cada 0.5 s (menos CPU)
@@ -107,9 +112,15 @@ class ControlSession(QObject):
         magnifier_factory: Optional[Callable[[], object]] = None,  # -> backend con apply(zoom, x, y) y close()
         foreground_is_desktop: Optional[Callable[[], bool]] = None,  # la barra solo se muestra en el escritorio
         desktop_button_factory: Optional[Callable[..., object]] = None,  # botón "Ir al escritorio"
+        profile_getter: Callable[[], str] = lambda: "personal",  # config.json tracking.profile
+        standard_profile_loader: Callable[[dict], object] = load_standard_profile,
     ):
         super().__init__(parent)
         self.config_getter = config_getter
+        self.profile_getter = profile_getter
+        self.standard_profile_loader = standard_profile_loader
+        self.using_standard_profile = False
+        self._recenter_on_first_frame = False  # perfil estándar: Recentrar en cuanto llegue el primer cuadro
         self.dry_run = dry_run
         self._screen = screen
         self.calibration_path = calibration_path or default_calibration_path()
@@ -167,15 +178,31 @@ class ControlSession(QObject):
         return self._screen or QGuiApplication.primaryScreen()
 
     def check_can_start(self):
-        """(ok, mensaje, mapper, geometría). Valida calibración y escala de pantalla."""
+        """(ok, mensaje, mapper, geometría). Valida calibración (o el perfil estándar) y escala de pantalla.
+
+        Perfil (tracking.profile): "personal" = calibration.json; "standard" = perfil genérico sin calibrar;
+        "auto" = la calibración personal si es válida y, si no, el perfil estándar."""
         screen = self._target_screen()
         geom = screen_geometry_from_qt(screen)
         try:
-            mapper = load_calibration(self.calibration_path, geom)
-        except CalibrationError as e:
-            if "No hay calibración" in str(e):
-                return False, MSG_NEEDS_CALIBRATION, None, geom
-            return False, f"La calibración no es válida ({e}). Calibra el rastreador de nuevo.", None, geom
+            profile = str(self.profile_getter() or "personal")
+        except Exception:  # noqa: BLE001
+            profile = "personal"
+        mapper = None
+        if profile != "standard":
+            try:
+                mapper = load_calibration(self.calibration_path, geom)
+            except CalibrationError as e:
+                if profile != "auto":
+                    if "No hay calibración" in str(e):
+                        return False, MSG_NEEDS_CALIBRATION, None, geom
+                    return False, f"La calibración no es válida ({e}). Calibra el rastreador de nuevo.", None, geom
+                logger.info("Sin calibración personal válida (%s): perfil estándar", e)
+        if mapper is None:
+            try:
+                mapper = self.standard_profile_loader(geom)
+            except CalibrationError as e:
+                return False, f"{MSG_NEEDS_CALIBRATION}. ({e})", None, geom
         if not self.dry_run:
             try:
                 sw, sh = self.screen_size_fn()
@@ -267,6 +294,13 @@ class ControlSession(QObject):
             self._timer.start()
             self.tracker_active_changed.emit(True)
             self.paused_changed.emit(False)
+            self.using_standard_profile = bool(getattr(mapper, "is_standard", False))
+            if self.using_standard_profile:
+                # el perfil genérico no conoce el sesgo de esta persona: se corrige con un Recentrar en cuanto
+                # la cámara entregue el primer cuadro (abrirla puede tardar varios segundos; la pantalla de
+                # Recentrar se rinde a los ~7 s sin cuadros)
+                self._recenter_on_first_frame = True
+                return True, f"{MSG_STANDARD_PROFILE} {self.hotkey_warning}".strip()
             return True, self.hotkey_warning
         except Exception as e:  # noqa: BLE001 - no dejar piezas a medio iniciar
             self.stop()
@@ -515,11 +549,14 @@ class ControlSession(QObject):
             return
         self.controller.mapper.offset = np.asarray(offset, dtype=float)
         message = f"Recentrado: desplazamiento ({offset[0]:+.0f}, {offset[1]:+.0f}) px"
-        try:
-            save_offset(self.calibration_path, offset)
-            message += " guardado en la calibración."
-        except (CalibrationError, OSError) as e:
-            message += f" aplicado, pero no se pudo guardar: {e}"
+        if getattr(self.controller.mapper, "is_standard", False):
+            message += " aplicado al perfil estándar (no se guarda; calibra para más precisión)."
+        else:
+            try:
+                save_offset(self.calibration_path, offset)
+                message += " guardado en la calibración."
+            except (CalibrationError, OSError) as e:
+                message += f" aplicado, pero no se pudo guardar: {e}"
         logger.info(message)
         if self.pose_monitor is not None:  # la pose actual pasa a ser la referencia
             self.pose_monitor.rebase()
@@ -538,6 +575,10 @@ class ControlSession(QObject):
             return
         self._check_camera(frame)
         self._check_pose(frame)
+        if self._recenter_on_first_frame:
+            self._recenter_on_first_frame = False
+            self.recenter()
+            return
         if self.recenter_screen is not None:
             self.recenter_screen.on_frame(frame)  # mientras se recentra, el cursor no se mueve
             return
@@ -655,6 +696,7 @@ class ControlSession(QObject):
         """Detiene todo y suelta siempre el botón del mouse. Idempotente."""
         was_running = self.running
         self.running = False
+        self._recenter_on_first_frame = False
         self._timer.stop()
         self._close_recenter_screen()
         try:

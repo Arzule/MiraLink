@@ -181,7 +181,7 @@ class TestControlSessionPreconditions(Base):
         s = self.make_session()
         ok, msg = s.start()
         self.assertFalse(ok)
-        self.assertEqual(msg, "Primero calibra el rastreador")
+        self.assertTrue(msg.startswith("Primero calibra el rastreador"))
         self.assertEqual(self.hotkeys, [])
         self.assertEqual(self.mouse_created, 0)
         self.assertFalse(self.tracker.started)

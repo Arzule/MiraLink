@@ -80,6 +80,19 @@ class BlinkEvent:
     # El cierre empezó mirando más abajo que la fila más baja calibrada, donde el párpado baja solo
     # (GazeEarModel.guard_active): el CursorController no hace clic con él.
     gaze_suspect: bool = False
+    # Ojo que se cerró solo (guiño: el otro siguió abierto), "right"/"left" del sujeto; None = los dos.
+    # Con los clics por guiño activos el CursorController no lo trata como parpadeo (lo hace el WinkEvent).
+    single_eye: Optional[str] = None
+
+
+@dataclass
+class WinkEvent:
+    """Guiño completo: un ojo se cerró y se reabrió mientras el otro seguía abierto."""
+
+    eye: str  # "right" o "left" (ojo del sujeto)
+    start_ts: float
+    end_ts: float
+    duration_ms: float
 
 
 @dataclass
@@ -100,6 +113,7 @@ class TrackingFrame:
     eye_blendshapes: Optional[np.ndarray] = None  # EYE_BLENDSHAPES (NaN si falta alguno); se graba en las sesiones
     eyes_closed: bool = False  # estado del BlinkDetector
     blink_event: Optional[BlinkEvent] = None  # parpadeo que terminó en este cuadro
+    wink_event: Optional[WinkEvent] = None  # guiño que terminó en este cuadro (WinkDetector)
     image: Optional[np.ndarray] = None  # cuadro BGR sin espejo (para previsualizaciones)
     fps: float = 0.0  # cuadros por segundo medidos con los timestamps (FpsMeter); 0 = aún sin medir
     camera_info: str = ""  # p. ej. "1280x720 MJPG" (CameraSource.describe)
@@ -976,6 +990,120 @@ class NetGazeStage:
         frame.features = np.concatenate([feats, np.median(self._recent, axis=0)])
 
 
+class WinkDetector:
+    """Guiños: un ojo cerrado mientras el otro sigue abierto (clic derecho o un clic por cada ojo).
+
+    Cada ojo tiene su línea base (percentil `baseline_percentile` de su EAR con ese ojo abierto, ventana de
+    `window_s`). Empieza un guiño cuando un ojo baja de close_ratio x su base y el otro está por encima de
+    other_open_ratio x la suya; si el otro baja de other_open_ratio durante el cierre era un parpadeo (no se
+    emite nada hasta que los dos se reabren). Termina cuando el ojo cerrado supera reopen_ratio x su base y se
+    emite si dura entre min_ms y max_ms. `recent_wink(inicio, fin)` dice si un parpadeo detectado con el EAR
+    medio era en realidad un guiño (cerrar un ojo baja el promedio). Mirar abajo baja los dos párpados por
+    igual: no produce guiños. Usa solo los timestamps recibidos (segundos)."""
+
+    def __init__(
+        self,
+        close_ratio: float = 0.6,
+        reopen_ratio: float = 0.75,
+        other_open_ratio: float = 0.8,
+        window_s: float = 5.0,
+        baseline_percentile: float = 90.0,
+        min_samples: int = 15,
+        min_baseline: float = 0.12,
+        min_ms: float = 60.0,
+        max_ms: float = 2000.0,
+    ):
+        self.close_ratio = close_ratio
+        self.reopen_ratio = reopen_ratio
+        self.other_open_ratio = other_open_ratio
+        self.window_s = window_s
+        self.baseline_percentile = baseline_percentile
+        self.min_samples = min_samples
+        self.min_baseline = min_baseline
+        self.min_ms = min_ms
+        self.max_ms = max_ms
+        self._samples = {"right": deque(), "left": deque()}
+        self._base = {"right": None, "left": None}
+        self._history: deque = deque(maxlen=8)  # guiños recientes (ojo, inicio, fin)
+        self.reset_state()
+
+    def reset_state(self):
+        self._state = "open"  # open | wink | both
+        self._eye: Optional[str] = None
+        self._start = 0.0
+
+    def _update_base(self, eye: str, ts: float, ear: float):
+        q = self._samples[eye]
+        q.append((ts, ear))
+        while q and ts - q[0][0] > self.window_s:
+            q.popleft()
+        if len(q) >= self.min_samples:
+            self._base[eye] = float(np.percentile([v for _, v in q], self.baseline_percentile))
+
+    def _ratio(self, eye: str, ear: float) -> Optional[float]:
+        base = self._base[eye]
+        return ear / base if base is not None and base >= self.min_baseline else None
+
+    def update(self, timestamp: float, ear_right: float, ear_left: float, face_found: bool = True) -> Optional[WinkEvent]:
+        """Procesa un cuadro. Devuelve WinkEvent cuando el ojo del guiño se reabre."""
+        if not face_found:
+            self.reset_state()
+            return None
+        ears = {"right": float(ear_right), "left": float(ear_left)}
+        ratios = {eye: self._ratio(eye, ears[eye]) for eye in ears}
+        if self._state == "open":
+            for eye in ("right", "left"):  # la línea base solo aprende con ese ojo abierto
+                if ratios[eye] is None or ratios[eye] >= self.close_ratio:
+                    self._update_base(eye, timestamp, ears[eye])
+            if ratios["right"] is None or ratios["left"] is None:
+                return None
+            closed = [e for e in ("right", "left") if ratios[e] < self.close_ratio]
+            if len(closed) == 2:
+                self._state = "both"
+            elif len(closed) == 1:
+                other = "left" if closed[0] == "right" else "right"
+                if ratios[other] > self.other_open_ratio:
+                    self._state, self._eye, self._start = "wink", closed[0], timestamp
+                else:
+                    self._state = "both"
+            return None
+        if ratios["right"] is None or ratios["left"] is None:
+            return None
+        if self._state == "both":
+            if ratios["right"] > self.reopen_ratio and ratios["left"] > self.reopen_ratio:
+                self.reset_state()
+            return None
+        eye = self._eye
+        other = "left" if eye == "right" else "right"
+        if ratios[other] < self.other_open_ratio:
+            self._state = "both"  # el otro ojo también se cerró: era un parpadeo
+            return None
+        if ratios[eye] > self.reopen_ratio:
+            start = self._start
+            self.reset_state()
+            duration = (timestamp - start) * 1000.0
+            self._history.append((eye, start, timestamp))
+            if self.min_ms <= duration <= self.max_ms:
+                return WinkEvent(eye=eye, start_ts=start, end_ts=timestamp, duration_ms=duration)
+        return None
+
+    @property
+    def winking(self) -> Optional[str]:
+        """Ojo cerrado en un guiño en curso (o None)."""
+        return self._eye if self._state == "wink" else None
+
+    def recent_wink(self, start_ts: float, end_ts: float) -> Optional[str]:
+        """Ojo de un guiño (terminado o en curso) que cubre al menos la mitad del cierre [inicio, fin]."""
+        span = max(end_ts - start_ts, 1e-6)
+        candidates = list(self._history)
+        if self._state == "wink":
+            candidates.append((self._eye, self._start, end_ts))
+        for eye, ws, we in reversed(candidates):
+            if min(we, end_ts) - max(ws, start_ts) >= 0.5 * span:
+                return eye
+        return None
+
+
 class EyeTrackingPipeline:
     """Cámara -> FaceTracker -> BlinkDetector. Los tres se inyectan (versiones falsas en tests).
     `eye` (EYES): ojo cuyo EAR y altura del iris usa el detector de parpadeos (el de la calibración)."""
@@ -997,6 +1125,8 @@ class EyeTrackingPipeline:
         self.net_stage = NetGazeStage(gaze_net) if gaze_net is not None else None  # híbrido iris + red
         self.eye = eye
         self.detector = detector or BlinkDetector(gaze_model=blink_model)
+        # guiños: solo siguiendo los dos ojos (con un solo ojo funcional no tienen sentido)
+        self.wink_detector = WinkDetector() if eye == "both" else None
         self.clock = clock
         self.fps_meter = FpsMeter()
         describe = getattr(camera, "describe", None)
@@ -1014,9 +1144,16 @@ class EyeTrackingPipeline:
         frame.image = image
         if self.net_stage is not None:
             self.net_stage.apply(frame, image)
+        wink = None
+        if self.wink_detector is not None:
+            wink = self.wink_detector.update(ts, frame.ear_right, frame.ear_left, frame.face_found)
         event = self.detector.update(ts, frame_ear(frame, self.eye), frame.face_found, gaze_perp(frame.features, self.eye))
-        frame.eyes_closed = self.detector.is_closed
+        if event is not None and self.wink_detector is not None:
+            event.single_eye = self.wink_detector.recent_wink(event.start_ts, event.end_ts)
+        # durante un guiño el cursor también se congela (el clic cae donde se miraba)
+        frame.eyes_closed = self.detector.is_closed or bool(self.wink_detector is not None and self.wink_detector.winking)
         frame.blink_event = event
+        frame.wink_event = wink
         frame.fps = self.fps_meter.update(ts)
         frame.camera_info = self.camera_info
         return frame

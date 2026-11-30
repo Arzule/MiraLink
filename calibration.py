@@ -367,6 +367,7 @@ class GazeMapper:
         self.z_max: Optional[np.ndarray] = None
         self.offset = np.zeros(2)
         self.metrics: Dict[str, float] = {}
+        self.is_standard = False  # perfil estándar (sin calibrar): Recentrar no se guarda en calibration.json
 
     @classmethod
     def from_fit_options(cls, options: Optional[dict] = None) -> "GazeMapper":
@@ -680,6 +681,46 @@ def load_calibration(path: str, geometry: Optional[Dict[str, int]] = None) -> Ga
     if not isinstance(data, dict):
         raise CalibrationError("calibration.json inválido")
     return GazeMapper.from_dict(data, geometry)
+
+
+# --------------------------------------------------------- perfil estándar
+# Mapeo genérico para empezar sin calibrar (scripts/build_standard_profile.py): solo iris, los dos ojos,
+# lineal + curvatura del iris; objetivos en fracciones de la pantalla x STANDARD_PROFILE_SCALE.
+STANDARD_PROFILE_FIT = {"feature_set": "eyes", "model": "quad_reduced", "alpha": "cv", "aggregate": "samples",
+                        "auto_offset": False, "eye": "both"}
+STANDARD_PROFILE_SCALE = 1000
+STANDARD_PROFILE_FILE = ("profiles", "standard_profile.json")
+
+
+def standard_profile_path() -> str:
+    from app_paths import resource_path
+
+    return resource_path(*STANDARD_PROFILE_FILE)
+
+
+def load_standard_profile(geometry: Dict[str, int], path: Optional[str] = None) -> GazeMapper:
+    """Perfil estándar escalado a la pantalla `geometry` (px físicos). Lanza CalibrationError si falta."""
+    path = path or standard_profile_path()
+    if not os.path.isfile(path):
+        raise CalibrationError("No se encontró el perfil estándar")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        raise CalibrationError(f"Perfil estándar ilegible: {e}") from e
+    if not isinstance(data, dict):
+        raise CalibrationError("Perfil estándar inválido")
+    mapper = GazeMapper.from_dict(data, None)
+    if mapper.gaze_model is not None:
+        raise CalibrationError("El perfil estándar solo puede usar el iris")
+    scale = np.array([geometry["width"], geometry["height"]], dtype=float) / STANDARD_PROFILE_SCALE
+    mapper.weights = mapper.weights * scale  # cada columna de pesos da x o y: escalarla escala la predicción
+    mapper.offset = np.zeros(2)  # el sesgo propio lo corrige el Recentrar al iniciar
+    mapper.pose_ref = None
+    mapper.blink_model = None
+    mapper.metrics = {}
+    mapper.is_standard = True
+    return mapper
 
 
 def save_offset(path: str, offset: Tuple[float, float]) -> None:

@@ -26,6 +26,7 @@ FLASH_MS = 250.0
 DRY_LABEL_S = 1.0
 EVENT_LABELS = {
     "click": "Clic",
+    "right_click": "Clic derecho",
     "click_blocked": "Clic bloqueado (mirada abajo)",
     "hold_start": "Mantener",
     "hold_end": "Soltar",
@@ -38,7 +39,7 @@ EVENT_LABELS = {
     "wake": "Control activo",
 }
 # estos se muestran también fuera de --dry-run (la persona debe saber en qué modo está)
-STATUS_EVENTS = ("mode_hybrid", "mode_absolute", "sleep", "wake")
+STATUS_EVENTS = ("mode_hybrid", "mode_absolute", "sleep", "wake", "right_click")
 STATUS_LABEL_S = 1.5
 
 
@@ -99,7 +100,7 @@ class CursorFeedback(QWidget):
     def notify(self, event_name: str):
         """Evento del controlador: 'click' dispara el destello; en dry-run también una etiqueta."""
         now = self.clock()
-        if event_name == "click":
+        if event_name in ("click", "right_click"):
             self._flash_start = now
         if (self.dry_run and event_name in EVENT_LABELS) or event_name in STATUS_EVENTS:
             self._label = EVENT_LABELS[event_name]
@@ -133,9 +134,12 @@ class CursorFeedback(QWidget):
         if s.paused:
             p.end()
             return
-        if s.sleeping:  # en reposo no se dibuja nada salvo el aviso breve de "En reposo"
-            if self._label:
-                self._paint_label(p)
+        if s.sleeping:  # en reposo solo se ve "En reposo", todo el tiempo (encuesta: no se sabía por qué
+            # el cursor dejaba de moverse)
+            saved = (self._label, self._label_status)
+            self._label, self._label_status = self._label or EVENT_LABELS["sleep"], True
+            self._paint_label(p)
+            self._label, self._label_status = saved
             p.end()
             return
         if self.dry_run:  # mira en la posición virtual

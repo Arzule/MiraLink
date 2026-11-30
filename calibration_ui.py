@@ -743,6 +743,16 @@ def eye_selection_text(selection: Optional[dict]) -> str:
     return text
 
 
+HEAD_MODE_HINT_PX = 60  # por encima, un botón normal (~30-40 px) ya no se acierta solo con la mirada
+
+
+def head_mode_hint_text(mode_blinks: int = 3) -> str:
+    return (
+        f"Para botones pequeños usa el modo cabeza ({mode_blinks} parpadeos rápidos): la mirada acerca el "
+        "cursor y un giro suave de la cabeza lo afina."
+    )
+
+
 class CalibrationResultDialog(QDialog):
     """"Calibración completada. Error estimado: ~N px" con Aceptar / Repetir, de dónde sale el error y el ojo usado."""
 
@@ -791,6 +801,13 @@ class CalibrationResultDialog(QDialog):
         self.warning_label.setAccessibleName("Advertencia de error de calibración")
         self.warning_label.setVisible(error_px > WARN_ERROR_PX)
         layout.addWidget(self.warning_label)
+        # mejora (b) de la encuesta de uso: con este error los botones pequeños se alcanzan mejor con la cabeza
+        self.head_hint_label = QLabel(head_mode_hint_text())
+        self.head_hint_label.setObjectName("description")
+        self.head_hint_label.setWordWrap(True)
+        self.head_hint_label.setAccessibleName("Sugerencia: modo cabeza para botones pequeños")
+        self.head_hint_label.setVisible(error_px > HEAD_MODE_HINT_PX)
+        layout.addWidget(self.head_hint_label)
         row = QHBoxLayout()
         row.setSpacing(16)
         self.btn_repeat = QPushButton("Repetir")

@@ -46,7 +46,7 @@ class TestConfigManager(unittest.TestCase):
             cfg = load_config(path)
             self.assertEqual(cfg["interaction"]["dwell_hold_ms"], 3000)  # clamp to max
             self.assertEqual(cfg["interaction"]["blink_click_ms"], 150)  # clamp to min
-            self.assertEqual(cfg["interaction"]["blink_release_ms"], 500)  # clamp to max
+            self.assertEqual(cfg["interaction"]["blink_release_ms"], 1000)  # clamp to max
             self.assertEqual(cfg["interaction"]["smoothing_percent"], 100)  # clamp to max
             self.assertAlmostEqual(cfg["ui"]["font_scale"], 2.0, places=2)  # clamp to max
             self.assertEqual(cfg["camera"]["device_index"], 0)  # >= 0
@@ -118,7 +118,7 @@ class TestAdvancedInteractionKeys(unittest.TestCase):
         )
         self.assertEqual(inter["dwell_still_px"], 6)
         self.assertEqual((inter["mode_blinks"], inter["mode_blink_window_ms"]), (3, 2000))
-        self.assertEqual((inter["sleep_close_ms"], inter["wake_close_ms"]), (2000, 1000))
+        self.assertEqual((inter["sleep_close_ms"], inter["wake_close_ms"]), (3000, 1000))
         ok = _validate_config(_deep_merge(DEFAULT_CONFIG, {"interaction": {"pointer_mode": "hybrid"}}))
         self.assertEqual(ok["interaction"]["pointer_mode"], "hybrid")
         bad = _validate_config(_deep_merge(DEFAULT_CONFIG, {"interaction": {

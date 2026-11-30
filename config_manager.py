@@ -13,15 +13,18 @@ from app_paths import data_dir
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG = {
-    "version": 1,
+    # 2 (entrega final): umbrales nuevos de clic y reposo tras la encuesta de uso (ver _migrate)
+    "version": 2,
     # resolution "native": la mayor resolución que la cámara sostiene a ~30 fps (hasta 1920x1080);
     # "fixed": width x height (si no llega a ~24 fps se usa 640x480)
     # exposure "auto": la de la cámara; "fast": exposición fija corta (~31 ms) para 30 fps, imagen más oscura
     "camera": {"device_index": 0, "resolution": "native", "width": 640, "height": 480, "exposure": "auto"},
     "interaction": {
         "dwell_hold_ms": 1200,
-        "blink_click_ms": 250,
-        "blink_release_ms": 300,
+        # 250 -> 400 ms (versión 2): en 9 sesiones grabadas el 26 % de los parpadeos naturales en pantalla
+        # duraba >= 250 ms (clics falsos) y solo el 3 % >= 400 ms
+        "blink_click_ms": 400,
+        "blink_release_ms": 400,
         "smoothing_percent": 40,
         "dwell_radius_px": 50,
         "hold_enabled": True,
@@ -34,6 +37,11 @@ DEFAULT_CONFIG = {
         "deadzone_px": 4,
         # radio magnético de los botones flotantes (px físicos desde el borde del botón; 0 = desactivado)
         "snap_radius_px": 60,
+        # modo mirada: mientras la mirada se queda dentro de este radio (px) el cursor se fija en el centro
+        # de la fijación (menos temblor; 0 = desactivado). Medido en 9 sesiones: jitter -13 %, sin retraso
+        "fixation_radius_px": 60,
+        # guiños: "off" | "right_click" (cualquier ojo -> clic derecho) | "per_eye" (izquierdo/derecho)
+        "wink_mode": "right_click",
         # puntero: "absolute" (el cursor sigue la mirada) o "hybrid" (la mirada salta, la cabeza afina).
         # Es el modo con el que arranca el control; 3 parpadeos cortos en 2 s lo alternan en vivo.
         "pointer_mode": "absolute",
@@ -51,17 +59,21 @@ DEFAULT_CONFIG = {
         "hybrid_settle_ms": 300,  # híbrido: tras un salto el cursor sigue a la mirada este tiempo mínimo
         # reposo: cerrar los ojos >= sleep_close_ms desactiva el cursor (la cámara sigue); estando en reposo,
         # cerrarlos >= wake_close_ms lo vuelve a activar (para leer o ver un video sin que el cursor estorbe)
-        "sleep_close_ms": 2000,
+        # 2000 -> 3000 ms (versión 2): en 2 de 9 sesiones un cierre de 2.4-2.7 s habría activado el reposo
+        "sleep_close_ms": 3000,
         "wake_close_ms": 1000,
+        "sleep_enabled": True,  # False: cerrar los ojos nunca pone el control en reposo
     },
     # eye: con qué ojo se sigue la mirada y se detectan los parpadeos. "auto" = en cada calibración se elige
     # el de menor temblor (entre los de error parecido); "right"/"left"/"both" lo fuerzan.
     # selected_eye: el ojo de la última calibración aceptada (lo escribe la aplicación; null = ninguna)
-    "tracking": {"eye": "auto", "selected_eye": None, "gaze_model": "iris"},
-    "ui": {"theme": "default", "font_scale": 1.0},
+    # profile: "auto" (la calibración personal si existe; si no, el perfil estándar), "personal" o "standard"
+    # (perfil genérico para empezar sin calibrar, con un Recentrar al iniciar)
+    "tracking": {"eye": "auto", "selected_eye": None, "gaze_model": "iris", "profile": "auto"},
+    # show_welcome: mostrar la guía rápida de gestos al abrir la aplicación
+    "ui": {"theme": "default", "font_scale": 1.0, "show_welcome": True},
     # botones flotantes (solo con el control del cursor activo): lado de la pantalla y tamaño en px lógicos
     "overlay": {"enabled": True, "position": "right", "button_size": 180, "buttons": {}},
-    "tts": {"enabled": False},
 }
 
 EYE_MODES = ("auto", "both", "right", "left")  # como calibration.EYE_MODES (sin importar numpy aquí)
@@ -69,6 +81,31 @@ SELECTED_EYES = ("both", "right", "left")
 # Mirada: "iris" (solo MediaPipe) o una red de neural_gaze.GAZE_MODELS combinada con el iris (híbrido)
 GAZE_MODEL_CHOICES = ("iris", "mobileone_s0", "resnet18", "resnet34")
 POINTER_MODES = ("absolute", "hybrid")  # como cursor_control.POINTER_MODES
+WINK_MODES = ("off", "right_click", "per_eye")  # como cursor_control.WINK_MODES
+CALIBRATION_PROFILES = ("auto", "personal", "standard")  # tracking.profile (calibration.STANDARD_PROFILE)
+# Valores por defecto de la versión 1 que la versión 2 cambia: si el archivo aún los tiene, el usuario no
+# los eligió (la app los escribía al crear config.json) y pasan a los nuevos.
+V1_DEFAULTS = {"blink_click_ms": 250, "blink_release_ms": 300, "sleep_close_ms": 2000}
+BLINK_MS_RANGE = (150, 1000)
+
+
+def _migrate(data: dict) -> dict:
+    """Actualiza un config.json de una versión anterior (sin tocar los valores que eligió el usuario)."""
+    if not isinstance(data, dict):
+        return data
+    try:
+        version = int(data.get("version", DEFAULT_CONFIG["version"]))
+    except (TypeError, ValueError):
+        version = DEFAULT_CONFIG["version"]
+    if version < 2:
+        inter = data.get("interaction")
+        if isinstance(inter, dict):
+            for key, old in V1_DEFAULTS.items():
+                if inter.get(key) == old:
+                    inter[key] = DEFAULT_CONFIG["interaction"][key]
+        data.pop("tts", None)  # la voz se descartó
+        data["version"] = 2
+    return data
 
 
 def _get_project_root():
@@ -151,15 +188,15 @@ def _validate_config(config):
     except Exception:
         inter["dwell_hold_ms"] = DEFAULT_CONFIG["interaction"]["dwell_hold_ms"]
 
-    # blink_click_ms 150-500
+    # blink_click_ms 150-1000
     try:
-        inter["blink_click_ms"] = _clamp(int(inter.get("blink_click_ms", DEFAULT_CONFIG["interaction"]["blink_click_ms"])), 150, 500)
+        inter["blink_click_ms"] = _clamp(int(inter.get("blink_click_ms", DEFAULT_CONFIG["interaction"]["blink_click_ms"])), *BLINK_MS_RANGE)
     except Exception:
         inter["blink_click_ms"] = DEFAULT_CONFIG["interaction"]["blink_click_ms"]
 
-    # blink_release_ms 150-500
+    # blink_release_ms 150-1000
     try:
-        inter["blink_release_ms"] = _clamp(int(inter.get("blink_release_ms", DEFAULT_CONFIG["interaction"]["blink_release_ms"])), 150, 500)
+        inter["blink_release_ms"] = _clamp(int(inter.get("blink_release_ms", DEFAULT_CONFIG["interaction"]["blink_release_ms"])), *BLINK_MS_RANGE)
     except Exception:
         inter["blink_release_ms"] = DEFAULT_CONFIG["interaction"]["blink_release_ms"]
 
@@ -178,6 +215,7 @@ def _validate_config(config):
         ("feature_median_window", 1, 9),
         ("deadzone_px", 0, 50),
         ("snap_radius_px", 0, 300),
+        ("fixation_radius_px", 0, 200),
         ("mode_blinks", 2, 6),
         ("mode_blink_window_ms", 800, 5000),
         ("hybrid_jump_px", 80, 600),
@@ -205,8 +243,12 @@ def _validate_config(config):
             inter[key] = _clamp(value, lo, hi)
         except Exception:
             inter[key] = DEFAULT_CONFIG["interaction"][key]
+    if inter.get("wink_mode") not in WINK_MODES:
+        inter["wink_mode"] = DEFAULT_CONFIG["interaction"]["wink_mode"]
     if inter.get("pointer_mode") not in POINTER_MODES:
         inter["pointer_mode"] = DEFAULT_CONFIG["interaction"]["pointer_mode"]
+    if not isinstance(inter.get("sleep_enabled"), bool):
+        inter["sleep_enabled"] = bool(DEFAULT_CONFIG["interaction"]["sleep_enabled"])
     if not isinstance(inter.get("hold_enabled"), bool):
         inter["hold_enabled"] = bool(DEFAULT_CONFIG["interaction"]["hold_enabled"])
 
@@ -222,6 +264,8 @@ def _validate_config(config):
         tracking["selected_eye"] = None
     if tracking.get("gaze_model") not in GAZE_MODEL_CHOICES:
         tracking["gaze_model"] = DEFAULT_CONFIG["tracking"]["gaze_model"]
+    if tracking.get("profile") not in CALIBRATION_PROFILES:
+        tracking["profile"] = DEFAULT_CONFIG["tracking"]["profile"]
 
     # ui
     if not isinstance(validated.get("ui", {}), dict):
@@ -234,6 +278,8 @@ def _validate_config(config):
         ui["font_scale"] = _clamp(float(ui.get("font_scale", DEFAULT_CONFIG["ui"]["font_scale"])), 0.8, 2.0)
     except Exception:
         ui["font_scale"] = DEFAULT_CONFIG["ui"]["font_scale"]
+    if not isinstance(ui.get("show_welcome"), bool):
+        ui["show_welcome"] = DEFAULT_CONFIG["ui"]["show_welcome"]
     validated["ui"] = ui
 
     # overlay
@@ -250,12 +296,6 @@ def _validate_config(config):
         overlay["button_size"] = _clamp(int(overlay.get("button_size", DEFAULT_CONFIG["overlay"]["button_size"])), 96, 320)
     except Exception:
         overlay["button_size"] = DEFAULT_CONFIG["overlay"]["button_size"]
-
-    # tts
-    if not isinstance(validated.get("tts", {}), dict):
-        validated["tts"] = {}
-    if not isinstance(validated["tts"].get("enabled"), bool):
-        validated["tts"]["enabled"] = bool(DEFAULT_CONFIG["tts"]["enabled"])
 
     validated["version"] = DEFAULT_CONFIG["version"]
     return validated
@@ -278,7 +318,7 @@ def load_config(path=None):
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
-        merged = _deep_merge(json.loads(json.dumps(DEFAULT_CONFIG)), data)
+        merged = _deep_merge(json.loads(json.dumps(DEFAULT_CONFIG)), _migrate(data))
         validated = _validate_config(merged)
         return validated
     except json.JSONDecodeError as e:
@@ -335,4 +375,17 @@ def save_selected_eye(eye, path=None):
             json.load(f)
     config = load_config(path)
     config.setdefault("tracking", {})["selected_eye"] = eye
+    return save_config(config, path)
+
+
+def save_setting(section, key, value, path=None):
+    """Escribe una sola clave (p. ej. ui.show_welcome) leyendo config.json, como save_selected_eye: no guarda
+    de paso otros cambios de la ventana sin guardar ni pisa un config.json ilegible."""
+    if path is None:
+        path = os.path.join(_get_project_root(), "config.json")
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            json.load(f)
+    config = load_config(path)
+    config.setdefault(section, {})[key] = value
     return save_config(config, path)
