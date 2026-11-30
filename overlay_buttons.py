@@ -136,6 +136,15 @@ class OverlayBar(QWidget):
         self.place()
         super().showEvent(event)
 
+    def action_at(self, x: float, y: float) -> Optional[str]:
+        """Acción del botón visible en (x, y) (px físicos relativos a la pantalla, como target_rects) o None."""
+        if not self.isVisible():
+            return None
+        for action, (rx, ry, rw, rh) in zip(self.buttons.keys(), self.target_rects()):
+            if rx <= x <= rx + rw and ry <= y <= ry + rh:
+                return action
+        return None
+
     def target_rects(self) -> List[Tuple[float, float, float, float]]:
         """Rectángulos de los botones en píxeles FÍSICOS relativos a la pantalla (los del CursorController).
 

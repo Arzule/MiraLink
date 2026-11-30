@@ -192,3 +192,64 @@ class TestZoomInControlSession(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBlinkOnOwnButtonWithZoom(TestZoomInControlSession):
+    """Defecto reportado: con la lupa activa el botón se veía en su sitio pero el clic por parpadeo no lo
+    accionaba (el clic simulado del sistema no llegaba a la barra). Ahora el clic sobre un botón propio
+    ejecuta su acción directamente y no se manda clic al sistema."""
+
+    def test_blink_on_zoom_button_turns_zoom_off_without_system_click(self):
+        s = self.make_zoom_session()
+        self.assertTrue(s.start()[0])
+        bar = self.overlays[0]
+        bar.action_at = lambda x, y: "zoom" if bar.visible and 100 <= x <= 200 and 100 <= y <= 200 else None
+        bar.on_action("zoom")
+        self.assertEqual(s.zoom, 2.0)
+        view = s.zoom_view
+        shown = view.to_display(150.0, 150.0)  # donde se VE el botón con el zoom
+        self.assertTrue(s._click_own_button(shown))
+        self.pump()
+        self.assertEqual(s.zoom, 1.0)  # el botón funcionó: se quitó el zoom
+        self.assertFalse(s._click_own_button((5000.0, 5000.0)))  # fuera de los botones: clic normal
+        s.stop()
+
+    def test_controller_skips_system_click_when_intercepted(self):
+        from test_cursor_control import FakeMouse, IdentityMapper, frame, blink
+        from cursor_control import CursorController
+        from config_manager import DEFAULT_CONFIG
+
+        hits = []
+        mouse = FakeMouse()
+        cfg = dict(DEFAULT_CONFIG["interaction"], smoothing_percent=0, fixation_radius_px=0, deadzone_px=0,
+                   feature_median_window=1)
+        ctl = CursorController(IdentityMapper(), mouse, 1920, 1080, config_getter=lambda: cfg,
+                               click_interceptor=lambda p: hits.append(p) or p[0] > 1000)
+        t = 0.0
+        for x in (500.0, 1500.0):
+            for _ in range(15):
+                ctl.update(frame(t, x, 400.0))
+                t += 1 / 30
+            ctl.update(frame(t, x, 400.0, blink=blink(t, 450)))
+            t += 0.5
+        self.assertEqual(mouse.names(), ["click"])  # solo el de x=500; el de x=1500 lo atendió MiraLink
+        self.assertEqual(len(hits), 2)
+
+
+class TestOverlayActionAt(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_action_at_matches_button_rects_also_zoomed(self):
+        bar = ob.make_overlay(QGuiApplication.primaryScreen(), {"button_size": 120}, None)
+        self.assertIsNone(bar.action_at(0, 0))  # oculta: nada
+        bar.show()
+        self.app.processEvents()
+        for view in (None, (400.0, 300.0, 960.0, 540.0)):
+            bar.set_view(view, 2.0 if view else 1.0)
+            self.app.processEvents()
+            for action, (x, y, w, h) in zip(bar.buttons, bar.target_rects()):
+                self.assertEqual(bar.action_at(x + w / 2, y + h / 2), action)
+        self.assertIsNone(bar.action_at(-50, -50))
+        bar.close()

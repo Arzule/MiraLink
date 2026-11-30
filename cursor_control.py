@@ -351,6 +351,7 @@ class CursorController:
         listener: Optional[Callable[[str, float, float], None]] = None,
         filter_kind: str = "one_euro",
         snap_targets: Optional[Callable[[], list]] = None,
+        click_interceptor: Optional[Callable[[Tuple[float, float]], bool]] = None,
     ):
         if filter_kind not in ("one_euro", "exponential"):
             raise ValueError(f"filtro desconocido: {filter_kind}")
@@ -364,6 +365,9 @@ class CursorController:
         self.filter_kind = filter_kind
         # radio magnético: rectángulos (x, y, ancho, alto) en las coordenadas del cursor (botones flotantes)
         self.snap_targets = snap_targets or (lambda: [])
+        # clic sobre un botón propio de MiraLink: lo atiende la sesión sin clic del sistema (con la lupa a
+        # pantalla completa el clic simulado no llegaba a la barra). Recibe la posición mostrada (sin origen).
+        self.click_interceptor = click_interceptor
         self._snapped: Optional[Tuple[float, float]] = None
         self.state = STATE_IDLE
         self.paused = False
@@ -741,10 +745,20 @@ class CursorController:
                 # puede no ser intencional. No se hace clic (el hold con dwell sigue disponible).
                 self._emit("click_blocked")
                 return
-            self.mouse.click()
+            if not self._intercepted_click():
+                self.mouse.click()
             self._ignore_until = ts + POST_ACTION_IGNORE_S
             self._anchor = None  # el clic reinicia el dwell
             self._emit("click")
+
+    def _intercepted_click(self) -> bool:
+        hook = self.click_interceptor
+        if hook is None or self.display is None:
+            return False
+        try:
+            return bool(hook(self.display))
+        except Exception:  # noqa: BLE001 - ante la duda, clic normal del sistema
+            return False
 
     def _count_mode_blink(self, ts: float):
         """N parpadeos cortos dentro de la ventana alternan el modo (absoluto <-> híbrido)."""

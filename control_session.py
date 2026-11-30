@@ -264,6 +264,7 @@ class ControlSession(QObject):
                 config_getter=self.config_getter,
                 listener=self._on_controller_event,
                 snap_targets=self._snap_targets,
+                click_interceptor=self._click_own_button,
             )
             ref = getattr(mapper, "pose_ref", None)
             self.pose_monitor = PoseDriftMonitor(ref) if ref is not None else None
@@ -342,6 +343,25 @@ class ControlSession(QObject):
         if view is not None and view.active:
             rects = [view.rect_to_display(r) for r in rects]
         return rects
+
+    def _click_own_button(self, display_pos) -> bool:
+        """Clic por parpadeo sobre un botón flotante de MiraLink: se ejecuta su acción directamente, sin clic
+        del sistema. Con la lupa a pantalla completa (API de ampliación) el clic simulado no llegaba a la
+        barra y el zoom no se podía quitar. `display_pos` = lo que se ve (relativo a la pantalla)."""
+        if not self.running:
+            return False
+        x, y = float(display_pos[0]), float(display_pos[1])
+        view = self.zoom_view
+        if view is not None and view.active:
+            x, y = view.to_desktop(x, y)
+        for widget in (self.overlay, self.desktop_button):
+            finder = getattr(widget, "action_at", None) if widget is not None else None
+            action = finder(x, y) if finder is not None else None
+            if action:
+                logger.info("Clic en botón flotante (directo): %s", action)
+                QTimer.singleShot(0, self, lambda a=action: self._on_overlay_action(a))  # fuera del cuadro actual
+                return True
+        return False
 
     def _desktop_in_front(self) -> bool:
         check = self._foreground_is_desktop
