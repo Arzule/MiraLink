@@ -256,6 +256,7 @@ class ConfigWindow(QMainWindow):
         self.smooth_slider = self._create_slider(0, 100, 1, self.card_smooth)
         self.smooth_spin = self._create_spinbox(0, 100, 1, suffix=" %", parent=self.card_smooth)
         self._add_slider_spin(self.card_smooth, self.smooth_slider, self.smooth_spin, "0% - Ágil", "100% - Estable")
+        self._name_pair(self.smooth_slider, self.smooth_spin, "Suavizado del cursor")
         grid.addWidget(self.card_smooth, 0, 0)
 
         self.card_dwell = self._create_card(
@@ -265,6 +266,7 @@ class ConfigWindow(QMainWindow):
         self.dwell_slider = self._create_slider(800, 3000, 50, self.card_dwell)
         self.dwell_spin = self._create_spinbox(800, 3000, 50, suffix=" ms", parent=self.card_dwell)
         self._add_slider_spin(self.card_dwell, self.dwell_slider, self.dwell_spin, "800 ms", "3000 ms")
+        self._name_pair(self.dwell_slider, self.dwell_spin, "Tiempo de fijación para mantener")
         grid.addWidget(self.card_dwell, 0, 1)
 
         self.card_blink_click = self._create_card(
@@ -276,6 +278,7 @@ class ConfigWindow(QMainWindow):
         self._add_slider_spin(
             self.card_blink_click, self.blink_click_slider, self.blink_click_spin, f"{BLINK_MS_RANGE[0]} ms", f"{BLINK_MS_RANGE[1]} ms"
         )
+        self._name_pair(self.blink_click_slider, self.blink_click_spin, "Duración mínima de parpadeo para clic")
         grid.addWidget(self.card_blink_click, 1, 0)
 
         self.card_blink_release = self._create_card(
@@ -287,6 +290,7 @@ class ConfigWindow(QMainWindow):
         self._add_slider_spin(
             self.card_blink_release, self.blink_release_slider, self.blink_release_spin, f"{BLINK_MS_RANGE[0]} ms", f"{BLINK_MS_RANGE[1]} ms"
         )
+        self._name_pair(self.blink_release_slider, self.blink_release_spin, "Duración mínima de parpadeo para soltar")
         grid.addWidget(self.card_blink_release, 1, 1)
 
         # Apariencia: solo selector de tema (reutiliza el layout de la tarjeta)
@@ -432,7 +436,7 @@ class ConfigWindow(QMainWindow):
         font_block_layout.addWidget(font_label)
 
         self.font_slider = self._create_slider(80, 200, 10, font_block)
-        self.font_slider.setAccessibleName("Slider tamaño de letra")
+        self.font_slider.setAccessibleName("Tamaño de letra")
         self.font_slider.setMinimumWidth(260)
         font_block_layout.addWidget(self.font_slider)
 
@@ -463,6 +467,13 @@ class ConfigWindow(QMainWindow):
         self.scroll_layout.addWidget(footer)
         # El espacio sobrante de la ventana queda vacío debajo del pie
         self.scroll_layout.addStretch(1)
+
+    @staticmethod
+    def _name_pair(slider, spin, name: str):
+        """Nombre accesible del slider y de su casilla numérica (Axe.Windows: un control enfocable sin
+        nombre se lee solo como "control deslizante, 40"; el nombre no repite el tipo de control)."""
+        slider.setAccessibleName(name)
+        spin.setAccessibleName(f"{name}, valor exacto")
 
     def _create_card(self, title: str, description: str) -> QFrame:
         card = QFrame(self.content)
