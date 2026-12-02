@@ -63,6 +63,7 @@ QPushButton[variant="secondary"] {
 
 QPushButton:focus {
     border: 3px solid #0000CC;
+    padding: 7px 15px;
     outline: none;
 }
 
@@ -104,7 +105,11 @@ QComboBox {
     color: #000000;
 }
 
-QComboBox:focus, QSpinBox:focus, QSlider:focus {
+QComboBox:focus, QSpinBox:focus {
+    border: 3px solid #0000CC;
+    padding: 3px 7px;
+}
+QSlider:focus {
     border: 3px solid #0000CC;
 }
 

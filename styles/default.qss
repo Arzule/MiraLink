@@ -65,11 +65,17 @@ QSlider {
     min-height: 48px;
 }
 
-/* Foco visible (WCAG 2.4.7): borde claro de 3 px en el control con el foco del teclado */
+/* Foco visible (WCAG 2.4.7): borde claro de 3 px en el control con el foco del teclado.
+   El relleno baja lo mismo que sube el borde: Qt no recalcula el ancho al recibir el foco y el texto se recortaba. */
 QPushButton:focus {
     border: 3px solid #F3F3FA;
+    padding: 5px 13px;
 }
-QComboBox:focus, QSpinBox:focus, QSlider:focus {
+QComboBox:focus, QSpinBox:focus {
+    border: 3px solid #F3F3FA;
+    padding: 2px 6px;
+}
+QSlider:focus {
     border: 3px solid #F3F3FA;
 }
 QSlider::groove:horizontal {
