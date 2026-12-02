@@ -72,7 +72,7 @@ QSlider {
 QSlider::groove:horizontal {
     border: none;
     height: 8px;
-    background: #DDDDDD;
+    background: #767676;
     border-radius: 4px;
 }
 QSlider::handle:horizontal {

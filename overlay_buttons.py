@@ -44,7 +44,7 @@ QPushButton#overlayButton {
     font-size: %(font)dpt;
 }
 QPushButton#overlayButton:hover { border: 3px solid #8070FF; background-color: rgba(48, 40, 96, 240); }
-QPushButton#overlayButton:pressed { background-color: #8070FF; }
+QPushButton#overlayButton:pressed { background-color: #8070FF; color: #101019; }
 """
 
 

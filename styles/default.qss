@@ -51,7 +51,7 @@ QPushButton {
 
 QPushButton[variant="primary"] {
     background-color: #8070FF;
-    color: #F3F3FA;
+    color: #101019;
     border: none;
 }
 
@@ -64,15 +64,23 @@ QPushButton[variant="secondary"] {
 QSlider {
     min-height: 48px;
 }
+
+/* Foco visible (WCAG 2.4.7): borde claro de 3 px en el control con el foco del teclado */
+QPushButton:focus {
+    border: 3px solid #F3F3FA;
+}
+QComboBox:focus, QSpinBox:focus, QSlider:focus {
+    border: 3px solid #F3F3FA;
+}
 QSlider::groove:horizontal {
     border: none;
     height: 8px;
-    background: #2E2E4A;
+    background: #62628C;
     border-radius: 4px;
 }
 QSlider::handle:horizontal {
     background: #8070FF;
-    border: none;
+    border: 2px solid #F3F3FA;
     width: 24px;
     height: 24px;
     border-radius: 12px;
@@ -84,7 +92,7 @@ QSpinBox {
     font-size: $FONT_BASE;
     padding: 4px 8px;
     border-radius: 8px;
-    border: 1px solid #2E2E4A;
+    border: 1px solid #62628C;
     background-color: #181829;
     color: #F3F3FA;
 }
@@ -94,7 +102,7 @@ QComboBox {
     font-size: $FONT_BASE;
     padding: 4px 8px;
     border-radius: 8px;
-    border: 1px solid #2E2E4A;
+    border: 1px solid #62628C;
     background-color: #181829;
     color: #F3F3FA;
 }
